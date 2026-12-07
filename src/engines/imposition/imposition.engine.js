@@ -448,6 +448,20 @@ const normalizeSheet = (
         finalHeight = width;
     }
 
+    const preset = String(
+        source.preset ??
+        source.name ??
+        config.sheetPreset ??
+        config.sheetName ??
+        "CUSTOM"
+    ).toUpperCase();
+
+    const isCustom = Boolean(
+        source.isCustom ??
+        config.isCustom ??
+        (preset === "CUSTOM" || preset === "AUTO-FIT SHEET")
+    );
+
     const sheet = {
 
         width: finalWidth,
@@ -455,6 +469,10 @@ const normalizeSheet = (
         height: finalHeight,
 
         unit,
+
+        preset,
+
+        isCustom,
 
         orientation: finalWidth >= finalHeight ? "LANDSCAPE" : "PORTRAIT"
 
@@ -927,13 +945,17 @@ const normalizeLayout = (
         "AUTO"
     ).toUpperCase();
 
+    const hasExplicitPageRotation =
+        source.pageRotation !== undefined ||
+        config.pageRotation !== undefined;
+
     let pageRotation = Number(
         source.pageRotation ??
         config.pageRotation ??
         0
     );
 
-    if (!pageRotation && pageOrientation === "LANDSCAPE") {
+    if (!hasExplicitPageRotation && !pageRotation && pageOrientation === "LANDSCAPE") {
         pageRotation = 90;
     }
 
@@ -1457,6 +1479,8 @@ const calculateGeometry = ({
     margins,
     gutter,
     fitMode,
+    pageRotation = 0,
+    interlockShiftXPt = 0,
     layoutShiftX = 0,
     layoutShiftY = 0
 }) => {
@@ -1524,8 +1548,13 @@ const calculateGeometry = ({
      * minimum sheet size where imposition is possible.
      */
 
-    const unscaledLayoutW = (columns * source.width) + horizontalGutter;
-    const unscaledLayoutH = (rows * source.height) + verticalGutter;
+    const isRotated90 = (Math.abs(Number(pageRotation) || 0) % 180) === 90;
+    const visualSourceW = isRotated90 ? source.height : source.width;
+    const visualSourceH = isRotated90 ? source.width : source.height;
+
+    const absInterlockShiftX = rows > 1 ? Math.abs(Number(interlockShiftXPt) || 0) : 0;
+    const unscaledLayoutW = (columns * visualSourceW) + horizontalGutter + absInterlockShiftX;
+    const unscaledLayoutH = (rows * visualSourceH) + verticalGutter;
     const minNeededSheetW = unscaledLayoutW + margins.left + margins.right;
     const minNeededSheetH = unscaledLayoutH + margins.top + margins.bottom;
 
@@ -1546,12 +1575,20 @@ const calculateGeometry = ({
         (usableWidth - horizontalGutter) <= 0 ||
         (usableHeight - verticalGutter) <= 0
     ) {
-        const bestPreset = findMinimumSheetPresetPt(minNeededSheetW, minNeededSheetH);
-        sheet.width = bestPreset.width;
-        sheet.height = bestPreset.height;
-        sheet.preset = bestPreset.name;
-        sheet.orientation = bestPreset.orientation;
-        sheet.isCustom = bestPreset.name === "CUSTOM";
+        if (sheet.isCustom || sheet.preset === "CUSTOM") {
+            sheet.width = Math.ceil(minNeededSheetW);
+            sheet.height = Math.ceil(minNeededSheetH);
+            sheet.preset = "CUSTOM";
+            sheet.orientation = sheet.width >= sheet.height ? "LANDSCAPE" : "PORTRAIT";
+            sheet.isCustom = true;
+        } else {
+            const bestPreset = findMinimumSheetPresetPt(minNeededSheetW, minNeededSheetH);
+            sheet.width = bestPreset.width;
+            sheet.height = bestPreset.height;
+            sheet.preset = bestPreset.name;
+            sheet.orientation = bestPreset.orientation;
+            sheet.isCustom = bestPreset.name === "CUSTOM";
+        }
 
         usableWidth = sheet.width - margins.left - margins.right;
         usableHeight = sheet.height - margins.top - margins.bottom;
@@ -1589,10 +1626,10 @@ const calculateGeometry = ({
         calculateScale({
 
             sourceWidth:
-                source.width,
+                visualSourceW,
 
             sourceHeight:
-                source.height,
+                visualSourceH,
 
             targetWidth:
                 cellWidth,
@@ -1625,6 +1662,14 @@ const calculateGeometry = ({
         source.height *
         scale;
 
+    const slotWidth =
+        visualSourceW *
+        scale;
+
+    const slotHeight =
+        visualSourceH *
+        scale;
+
 
     /* --------------------------------------------------------
      * Layout dimensions
@@ -1634,15 +1679,16 @@ const calculateGeometry = ({
     const layoutWidth =
         (
             columns *
-            pageWidth
+            slotWidth
         ) +
-        horizontalGutter;
+        horizontalGutter +
+        absInterlockShiftX;
 
 
     const layoutHeight =
         (
             rows *
-            pageHeight
+            slotHeight
         ) +
         verticalGutter;
 
@@ -1734,6 +1780,10 @@ const calculateGeometry = ({
 
         pageHeight,
 
+        slotWidth,
+
+        slotHeight,
+
         cellWidth,
 
         cellHeight,
@@ -1799,11 +1849,14 @@ const calculateCellPosition = ({
         row;
 
 
+    const cellW = geometry.slotWidth ?? geometry.pageWidth;
+    const cellH = geometry.slotHeight ?? geometry.pageHeight;
+
     const x =
         geometry.originX +
         column *
         (
-            geometry.pageWidth +
+            cellW +
             geometry.gutterHorizontal
         );
 
@@ -1812,7 +1865,7 @@ const calculateCellPosition = ({
         geometry.originY +
         physicalRow *
         (
-            geometry.pageHeight +
+            cellH +
             geometry.gutterVertical
         );
 
@@ -2057,12 +2110,21 @@ const buildLayoutSide = ({
         let posX = position.x;
         let posY = position.y;
 
-        if (effectiveRotation === 180 && boxConfig) {
+        const baseRot = ((Number(pageRotation) || 0) % 360 + 360) % 360;
+        const isFlippedInterlock =
+            Number(entry.rotation || 0) === 180 ||
+            effectiveRotation === (baseRot + 180) % 360;
+
+        if (boxConfig) {
             const shiftUnit = boxConfig.unit === "inch" ? "inch" : "mm";
             const shiftX = toPoints(Number(boxConfig.interlockShiftX || 0), shiftUnit);
             const shiftY = toPoints(Number(boxConfig.interlockShiftY || 0), shiftUnit);
-            posX += shiftX;
-            posY += shiftY;
+            if (isFlippedInterlock) {
+                if (shiftX >= 0) posX += shiftX;
+                posY += shiftY;
+            } else if (shiftX < 0) {
+                posX += Math.abs(shiftX);
+            }
         }
 
                 let placedWidth = geometry.pageWidth;
@@ -2171,11 +2233,14 @@ const validatePlacements = ({
     // In manual imposition, ensure sheet is auto-expanded to fit any dragged placements
     if (sheet) {
         for (const p of placements) {
-            if (p.x + p.width > sheet.width) {
-                sheet.width = Math.ceil(p.x + p.width + 10);
+            const isVisRot = p.rotation === 90 || p.rotation === 270;
+            const visW = isVisRot ? p.height : p.width;
+            const visH = isVisRot ? p.width : p.height;
+            if (p.x + visW > sheet.width) {
+                sheet.width = Math.ceil(p.x + visW + 10);
             }
-            if (p.y + p.height > sheet.height) {
-                sheet.height = Math.ceil(p.y + p.height + 10);
+            if (p.y + visH > sheet.height) {
+                sheet.height = Math.ceil(p.y + visH + 10);
             }
             if (p.x < 0) {
                 sheet.width += Math.ceil(-p.x + 10);
@@ -3290,6 +3355,13 @@ const imposePdf = async ({
     const layoutShiftX_Pt = toPoints(Number(boxCfg.layoutShiftX || normalizedConfig.layoutShiftX || 0), 'mm');
     const layoutShiftY_Pt = toPoints(Number(boxCfg.layoutShiftY || normalizedConfig.layoutShiftY || 0), 'mm');
 
+    const basePatternRot = Number(pattern?.sides?.[0]?.[0]?.rotation || 0);
+    const effectiveGeometryRot = ((Number(layoutConfig.pageRotation) || 0) + basePatternRot) % 360;
+    const interlockModeStr = String(boxCfg.interlockMode || layoutConfig.interlockMode || "STANDARD").toUpperCase();
+    const interlockShiftXPt = (isBoxJob && (interlockModeStr === "INTERLOCKING" || interlockModeStr === "DUTCH"))
+        ? toPoints(Number(boxCfg.interlockShiftX || 0), boxCfg.unit === "inch" ? "inch" : "mm")
+        : 0;
+
     const geometry =
         calculateGeometry({
 
@@ -3307,6 +3379,11 @@ const imposePdf = async ({
 
             fitMode:
                 normalizedConfig.fitMode,
+
+            pageRotation:
+                effectiveGeometryRot,
+
+            interlockShiftXPt,
 
             layoutShiftX:
                 layoutShiftX_Pt,

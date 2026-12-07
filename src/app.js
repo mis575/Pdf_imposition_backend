@@ -7,6 +7,7 @@ import pdfRoutes from "./routes/pdf.routes.js";
 import impositionRoutes from "./routes/imposition.routes.js";
 import outputRoutes from "./routes/output.routes.js";
 import authRoutes from "./routes/auth.routes.js";
+import aiRoutes from "./routes/ai.routes.js";
 import { apiLimiter, authLimiter, heavyOpsLimiter } from "./middleware/rateLimit.middleware.js";
 
 const app = express();
@@ -93,6 +94,11 @@ app.use(
 app.use(
     "/api/pdfs/output",
     outputRoutes
+);
+
+app.use(
+    "/api/ai",
+    aiRoutes
 );
 
 // --------------------------------------------------

@@ -13,6 +13,7 @@ import { detectContentBoundingBox } from "../engines/imposition/imposition.utils
 import {
     impositionPdf
 } from "../engines/imposition/imposition.engine.js";
+import { verifyImposedPdfBuffer } from "../engines/imposition/imposition.verifier.js";
 
 
 // =====================================================
@@ -365,6 +366,24 @@ const imposePdf = async (
 
 
         // -------------------------------------------------
+        // Post-Imposition QA Verification
+        // -------------------------------------------------
+
+        let verification = null;
+        try {
+            const ilMode = String(
+                req.body?.layout?.interlockMode ||
+                req.body?.boxConfig?.interlockMode ||
+                "STANDARD"
+            ).toUpperCase();
+            verification = await verifyImposedPdfBuffer(result.pdfBytes, {
+                isInterlocking: ilMode === "INTERLOCKING" || ilMode === "DUTCH"
+            });
+        } catch (verErr) {
+            console.warn("Post-imposition verification skipped:", verErr.message);
+        }
+
+        // -------------------------------------------------
         // Response
         // -------------------------------------------------
 
@@ -399,7 +418,9 @@ const imposePdf = async (
                 result.workStyle,
 
             sides:
-                result.sides
+                result.sides,
+
+            verification
         });
 
     } catch (error) {

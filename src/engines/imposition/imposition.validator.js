@@ -125,9 +125,13 @@ const validatePlacement = (
         );
     }
 
+    const isVisRot = placement.rotation === 90 || placement.rotation === 270;
+    const visW = isVisRot ? placement.height : placement.width;
+    const visH = isVisRot ? placement.width : placement.height;
+
     if (
         sheet &&
-        placement.x + placement.width >
+        placement.x + visW >
             sheet.width + EPSILON + 200
     ) {
         errors.push(
@@ -137,7 +141,7 @@ const validatePlacement = (
 
     if (
         sheet &&
-        placement.y + placement.height >
+        placement.y + visH >
             sheet.height + EPSILON + 200
     ) {
         errors.push(
